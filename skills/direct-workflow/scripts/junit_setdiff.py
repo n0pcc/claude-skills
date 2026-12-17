@@ -1,5 +1,11 @@
 """Set-diff two pytest junit XMLs by (classname, name) -> outcome.
 
+An identity can carry several outcomes (pytest writes a teardown error beside
+a call failure, or two errors for a setup error plus a failing finalizer);
+every occurrence is counted, so a new failure or error next to a recorded one
+still shows as OUTCOME-CHANGED. Label: outcomes joined with '+', a repeated
+one as 'error*2'.
+
 Identity-level gate validation: summary totals can balance out while cases
 appear, vanish, or flip. Usage: junit_setdiff.py <baseline.xml> <new.xml>
 """
@@ -9,23 +15,27 @@ from collections import Counter
 
 
 def load(path):
-    cases = {}
+    outcomes = {}
     for tc in ET.parse(path).getroot().iter('testcase'):
         key = (tc.get('classname'), tc.get('name'))
-        outcome = 'passed'
+        found = outcomes.setdefault(key, Counter())
         for child in tc:
             if child.tag == 'failure':
-                outcome = 'failed'
+                found['failed'] += 1
             elif child.tag == 'error':
-                outcome = 'error'
+                found['error'] += 1
             elif child.tag == 'skipped':
                 msg = (child.get('message') or '')
-                outcome = ('xfailed'
-                           if child.get('type') == 'pytest.xfail'
-                           or 'expected test failure' in msg
-                           else 'skipped')
-        cases[key] = outcome
-    return cases
+                found['xfailed'
+                      if child.get('type') == 'pytest.xfail'
+                      or 'expected test failure' in msg
+                      else 'skipped'] += 1
+    return {k: label(v) for k, v in outcomes.items()}
+
+
+def label(counts):
+    parts = [o if n == 1 else f'{o}*{n}' for o, n in sorted(counts.items())]
+    return '+'.join(parts) or 'passed'
 
 
 def main():
